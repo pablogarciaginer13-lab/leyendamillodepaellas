@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>PAELLA WARS: Camino a Ademuz</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<style>
+    body { margin:0; padding:0; background:#1a0f00; font-family:'Comic Sans MS', cursive; color:#ffeb3b; text-align:center; overflow:hidden; }
+    canvas { display:block; margin:0 auto; background:#2c1e12; border:4px solid #ff9800; border-radius:12px; box-shadow:0 0 30px #ff5722; }
+    #ui { position:absolute; top:10px; left:10px; z-index:100; font-size:19px; pointer-events:none; text-shadow:0 0 8px #000; }
+    .btn {
+        position:absolute; background:rgba(255,152,0,0.9); color:white; border:none; border-radius:50%;
+        font-size:26px; width:75px; height:75px; display:flex; align-items:center; justify-content:center;
+        box-shadow:0 5px 15px rgba(0,0,0,0.6); touch-action:manipulation;
+    }
+    #menu, #story { position:absolute; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.97); z-index:1000; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:20px; }
+    .char-card { background:#3e2723; padding:20px; border-radius:20px; width:260px; cursor:pointer; transition:0.3s; border:5px solid #ffeb3b; }
+    .char-card:hover { transform:scale(1.1); border-color:#ff5722; }
+</style>
+</head>
+<body>
+
+<div id="menu">
+    <h1 style="font-size:45px;margin:10px;color:#ffeb3b;">🍳 PAELLA WARS</h1>
+    <h2>Camino a Ademuz</h2>
+    
+    <div style="display:flex; gap:50px; margin:30px;">
+        <div class="char-card" onclick="selectCharacter('pechu')">
+            <div style="font-size:100px;">👨‍🍳</div>
+            <h2>Tito Pechu</h2>
+            <p><strong>El Gran Paellero</strong></p>
+        </div>
+        <div class="char-card" onclick="selectCharacter('borni')">
+            <div style="font-size:100px;">🔥</div>
+            <h2>El Borní</h2>
+            <p><strong>El Rey del Fuego</strong></p>
+        </div>
+    </div>
+    
+    <button onclick="showStory()" style="padding:15px 35px; font-size:21px; background:#ff5722; border:none; border-radius:12px; color:white;">
+        Ver Orígenes
+    </button>
+</div>
+
+<div id="story" style="display:none; padding:30px; overflow-y:auto; color:#ffeb3b;">
+    <h1 id="story-title"></h1>
+    <div id="story-text" style="max-width:700px; text-align:left; line-height:1.7;"></div>
+    <button onclick="hideStory()" style="margin-top:30px; padding:12px 30px;">Volver</button>
+</div>
+
+<canvas id="game" width="950" height="540"></canvas>
+
+<div id="ui">
+    <div id="level-title" style="font-size:26px;"></div>
+    ❤️ <span id="hearts">10</span> &nbsp;&nbsp;&nbsp; 🦗 <span id="kills">0</span>/20
+</div>
+
+<div id="controls" style="position:absolute; bottom:15px; left:15px; right:15px; display:none; justify-content:space-between; pointer-events:auto;">
+    <div>
+        <button class="btn" id="btn-left" style="left:20px;">←</button>
+        <button class="btn" id="btn-right" style="left:110px;">→</button>
+    </div>
+    <div style="text-align:right;">
+        <button class="btn" id="btn-jump" style="right:170px; bottom:110px;">↑</button>
+        <button class="btn" id="btn-paella" style="right:50px; bottom:110px; background:#ffeb3b; color:#000;">🍚</button>
+        <button class="btn" id="btn-fire" style="right:50px; bottom:25px; background:#f44336;">🔥</button>
+    </div>
+</div>
+
+<script>
+// ==================== CONFIG ====================
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+let player = { x:150, y:300, width:68, height:85, vx:0, vy:0, jumping:false, character:'pechu', speed:5.6, jumpPower:-17.5 };
+let keys = {}, gravity = 0.88, friction = 0.83, hearts = 10, kills = 0, level = 1;
+let platforms = [], enemies = [], projectiles = [], collectibles = [], boss = null;
+let gameRunning = false, cameraX = 0;
+
+// ==================== SELECCIÓN ====================
+function selectCharacter(char) {
+    player.character = char;
+    if (char === 'pechu') {
+        player.width = 68; player.height = 85; player.speed = 5.4;
+    } else {
+        player.width = 55; player.height = 80; player.speed = 7.3;
+    }
+    document.getElementById('menu').style.display = 'none';
+    document.getElementById('controls').style.display = 'flex';
+    startGame();
+}
+
+function showStory() {
+    const ch = player.character || 'pechu';
+    document.getElementById('story-title').textContent = ch === 'pechu' ? "Origen de Tito Pechu" : "Origen del Borní";
+    document.getElementById('story-text').innerHTML = ch === 'pechu' ? 
+        "Nacido en la Ribera Alta, maestro del arroz y el socarrat. Junto al Borní defenderá la auténtica paella valenciana." :
+        "Maestro del fuego de Alzira. Puede mantener una llama viva bajo la tormenta. Ahora lucha junto a Pechu.";
+    document.getElementById('story').style.display = 'block';
+}
+function hideStory() { document.getElementById('story').style.display = 'none'; }
+
+// ==================== NIVEL ====================
+function initLevel(lvl) {
+    platforms = []; enemies = []; projectiles = []; collectibles = []; boss = null; kills = 0;
+    document.getElementById('level-title').textContent = `NIVEL ${lvl} - Camino a Ademuz`;
+
+    // Plataformas largas
+    platforms = [
+        {x:0,   y:480, width:3400, height:80},   // suelo (pero con vacío a los lados)
+        {x:280, y:370, width:520, height:28},
+        {x:950, y:260, width:480, height:28},
+        {x:1600,y:390, width:520, height:28},
+        {x:2280,y:210, width:460, height:28},
+        {x:2850,y:340, width:480, height:28}
+    ];
+
+    // Grillos limitados a su plataforma
+    enemies = [
+        {platIndex:1, minX:320, maxX:720, x:480, vx:2.6, alive:true},
+        {platIndex:2, minX:980, maxX:1380, x:1180, vx:-2.8, alive:true},
+        {platIndex:3, minX:1620, maxX:2050, x:1780, vx:2.9, alive:true},
+        {platIndex:4, minX:2300, maxX:2680, x:2450, vx:-2.7, alive:true},
+        {platIndex:5, minX:2870, maxX:3250, x:3050, vx:2.5, alive:true}
+    ];
+
+    collectibles = [
+        {x:650, y:280, collected:false},
+        {x:1720, y:160, collected:false},
+        {x:2550, y:260, collected:false}
+    ];
+
+    // Spawn en plataforma
+    player.x = 180;
+    player.y = platforms[1].y - player.height - 5;
+    cameraX = 0;
+}
+
+// ==================== DIBUJO GRILLO ====================
+function drawGrillo(x, y) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.fillStyle = '#2e7d32';
+    ctx.fillRect(6, 10, 36, 24);
+    ctx.fillStyle = '#1b5e20';
+    ctx.beginPath(); ctx.ellipse(12, 14, 12, 13, 0, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#388e3c';
+    ctx.beginPath(); ctx.ellipse(24, 16, 16, 9, 0.3, 0, Math.PI*2); ctx.fill();
+    
+    ctx.strokeStyle = '#1b5e20'; ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.moveTo(12,32); ctx.lineTo(8,42); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(22,32); ctx.lineTo(19,44); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(32,31); ctx.lineTo(38,43); ctx.stroke();
+    
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(8,10); ctx.lineTo(3,3); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(15,8); ctx.lineTo(20,2); ctx.stroke();
+    ctx.restore();
+}
+
+// ==================== BUCLE PRINCIPAL ====================
+function gameLoop() {
+    if (!gameRunning) return;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+
+    ctx.fillStyle = '#2c1e12';
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle = '#3e2723';
+    for(let i=0; i<18; i++) ctx.fillRect((i*78 - (cameraX % 78)), 50, 52, 520);
+
+    updatePlayer();
+
+    // Plataformas
+    ctx.fillStyle = '#5d4037';
+    platforms.forEach(p => {
+        ctx.fillRect(p.x - cameraX, p.y, p.width, p.height);
+        ctx.fillStyle = '#8d6e63';
+        ctx.fillRect(p.x - cameraX, p.y, p.width, 14);
+        ctx.fillStyle = '#5d4037';
+    });
+
+    // Grillos (limitados a su plataforma)
+    enemies.forEach(en => {
+        if (!en.alive) return;
+        en.x += en.vx;
+        if (en.x < en.minX || en.x > en.maxX) en.vx *= -1;
+
+        const y = platforms[en.platIndex].y - 38;
+        drawGrillo(en.x - cameraX, y);
+    });
+
+    // Boss
+    if (boss) {
+        ctx.fillStyle = '#1b5e20';
+        ctx.fillRect(boss.x - cameraX, boss.y, 120, 105);
+        ctx.fillStyle = '#c62828';
+        ctx.fillRect(boss.x - cameraX + 25, boss.y - 35, 75, 30);
+    }
+
+    // Proyectiles
+    for (let i = projectiles.length-1; i >= 0; i--) {
+        let p = projectiles[i];
+        p.x += p.vx;
+        ctx.fillStyle = p.color;
+        ctx.fillRect(p.x - cameraX, p.y, p.size || 20, p.size || 20);
+        if (p.x > cameraX + 1200) projectiles.splice(i,1);
+    }
+
+    checkCollisions();
+
+    // Jugador
+    ctx.font = '58px Arial';
+    ctx.fillText(player.character === 'pechu' ? '👨‍🍳' : '🔥', player.x - cameraX - 8, player.y + 58);
+
+    if (player.x - cameraX > canvas.width * 0.63) cameraX = player.x - canvas.width * 0.63;
+
+    document.getElementById('hearts').textContent = hearts;
+    document.getElementById('kills').textContent = kills;
+
+    if (kills >= 20 && !boss) {
+        boss = { x: 2950, y: 280, hp: 240 };
+    }
+
+    requestAnimationFrame(gameLoop);
+}
+
+function updatePlayer() {
+    player.vx = (keys['ArrowLeft'] || keys['a']) ? -player.speed : 
+                (keys['ArrowRight'] || keys['d']) ? player.speed : player.vx * friction;
+    
+    player.x += player.vx;
+    player.vy += gravity;
+    player.y += player.vy;
+    player.jumping = true;
+
+    // Colisión plataformas
+    platforms.forEach(p => {
+        if (player.x + player.width > p.x && player.x < p.x + p.width &&
+            player.y + player.height > p.y && player.y + player.height - player.vy <= p.y + 12) {
+            player.y = p.y - player.height;
+            player.vy = 0;
+            player.jumping = false;
+        }
+    });
+
+    // Caída al vacío = muerte
+    if (player.y > 620) {
+        resetLevel();
+    }
+
+    if (player.atkCooldown > 0) player.atkCooldown--;
+}
+
+function shoot(isPaella) {
+    if (player.atkCooldown > 0) return;
+    player.atkCooldown = 13;
+    projectiles.push({
+        x: player.x + player.width - 10,
+        y: player.y + 30,
+        vx: isPaella ? 14 : 17,
+        color: isPaella ? '#ffeb3b' : '#ff4444',
+        size: isPaella ? 24 : 15
+    });
+}
+
+function checkCollisions() {
+    for (let i = projectiles.length-1; i >= 0; i--) {
+        let p = projectiles[i];
+        
+        enemies.forEach(en => {
+            if (!en.alive) return;
+            const enY = platforms[en.platIndex].y - 38;
+            if (p.x > en.x && p.x < en.x + 45 && p.y > enY && p.y < enY + 45) {
+                en.alive = false;
+                projectiles.splice(i,1);
+                kills++;
+                hearts = Math.min(10, hearts + 0.5);
+            }
+        });
+
+        if (boss && p.x > boss.x && p.x < boss.x + 120 && p.y > boss.y && p.y < boss.y + 105) {
+            boss.hp -= 38;
+            projectiles.splice(i,1);
+            if (boss.hp <= 0) {
+                alert(`¡Nivel ${level} completado! Has derrotado al Boss.`);
+                level++;
+                initLevel(level);
+            }
+        }
+    }
+
+    // Colisión con grillos (daño + knockback)
+    enemies.forEach(en => {
+        if (!en.alive) return;
+        const enY = platforms[en.platIndex].y - 38;
+        if (Math.abs(player.x - en.x) < 50 && Math.abs(player.y - enY) < 55) {
+            hearts--;
+            player.vx = player.x < en.x ? -18 : 18; // knockback
+            player.vy = -9;
+            if (hearts <= 0) resetLevel();
+        }
+    });
+}
+
+function resetLevel() {
+    hearts = Math.max(2, hearts - 2);
+    if (hearts <= 0) {
+        alert("Caíste al vacío... ¡Inténtalo de nuevo por la paella!");
+        level = 1;
+    }
+    initLevel(level);
+}
+
+function startGame() {
+    gameRunning = true;
+    level = 1; hearts = 10;
+    initLevel(1);
+    gameLoop();
+}
+</script>
+</body>
+</html>
